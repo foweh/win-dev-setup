@@ -1,0 +1,1466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎮 照片手势迷宫 - Photo Gesture Maze</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a1a;
+    color: #e0e0e0;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #loading-screen {
+    position: fixed; inset: 0;
+    background: #0a0a1a;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    z-index: 1000;
+    transition: opacity 0.5s;
+  }
+  #loading-screen.hidden { opacity: 0; pointer-events: none; }
+  .loader {
+    width: 60px; height: 60px;
+    border: 4px solid #1a1a3e;
+    border-top-color: #00ff88;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text {
+    margin-top: 20px;
+    color: #00ff88;
+    font-size: 16px;
+    letter-spacing: 2px;
+  }
+
+  #header {
+    height: 50px;
+    background: #12122a;
+    border-bottom: 1px solid #2a2a4a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    flex-shrink: 0;
+  }
+  #header h1 {
+    font-size: 18px;
+    color: #00ff88;
+    text-shadow: 0 0 10px rgba(0,255,136,0.3);
+    display: flex; align-items: center; gap: 8px;
+  }
+  #header .status {
+    font-size: 13px;
+    color: #888;
+    display: flex; align-items: center; gap: 15px;
+  }
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #ff4444;
+    box-shadow: 0 0 5px #ff4444;
+    transition: all 0.3s;
+  }
+  .status-dot.active {
+    background: #00ff88;
+    box-shadow: 0 0 8px #00ff88;
+  }
+
+  #main {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+
+  #control-panel {
+    width: 360px;
+    background: #12122a;
+    border-right: 1px solid #2a2a4a;
+    display: flex;
+    flex-direction: column;
+    padding: 15px;
+    gap: 12px;
+    overflow-y: auto;
+  }
+
+  .panel-title {
+    font-size: 14px;
+    color: #00ccff;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 5px;
+    font-weight: bold;
+  }
+
+  #cam-container {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4/3;
+    background: #0a0a1a;
+    border: 2px solid #2a2a4a;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  #input_video {
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+  #hand-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    transform: scaleX(-1);
+  }
+  #cam-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #555;
+    font-size: 13px;
+    text-align: center;
+    padding: 20px;
+    gap: 8px;
+  }
+
+  #hands-status {
+    display: flex;
+    gap: 8px;
+  }
+  .hand-card {
+    flex: 1;
+    background: #1a1a3e;
+    border: 1px solid #2a2a4a;
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+    transition: all 0.3s;
+  }
+  .hand-card.active {
+    border-color: #00ff88;
+    box-shadow: 0 0 10px rgba(0,255,136,0.1);
+  }
+  .hand-card .hand-label {
+    font-size: 11px;
+    color: #888;
+    margin-bottom: 4px;
+  }
+  .hand-card .hand-icon {
+    font-size: 24px;
+    margin: 4px 0;
+  }
+  .hand-card .hand-gesture {
+    font-size: 13px;
+    font-weight: bold;
+    color: #ccc;
+  }
+  .hand-card .hand-confidence {
+    font-size: 10px;
+    color: #666;
+  }
+
+  #gesture-bindings {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .binding-section {
+    font-size: 11px;
+    color: #00ccff;
+    margin: 8px 0 4px 0;
+    padding-left: 4px;
+    border-left: 2px solid #00ccff;
+  }
+  .binding-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #1a1a3e;
+    border: 1px solid #2a2a4a;
+    border-radius: 6px;
+    padding: 10px 12px;
+    transition: all 0.2s;
+    gap: 8px;
+  }
+  .binding-item:hover {
+    border-color: #3a3a5a;
+  }
+  .binding-item.processing {
+    border-color: #ffaa00;
+    animation: pulse-border 1s infinite;
+  }
+  @keyframes pulse-border {
+    0%, 100% { border-color: #ffaa00; }
+    50% { border-color: #ffdd88; }
+  }
+  .binding-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+  }
+  .binding-icon {
+    width: 36px; height: 36px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    background: #2a2a4a;
+    flex-shrink: 0;
+  }
+  .binding-text {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .binding-name {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .binding-status {
+    font-size: 11px;
+    color: #888;
+  }
+  .binding-photo {
+    width: 40px; height: 40px;
+    border-radius: 6px;
+    object-fit: cover;
+    border: 1px solid #3a3a5a;
+    flex-shrink: 0;
+    display: none;
+  }
+  .binding-photo.show {
+    display: block;
+  }
+  .binding-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .binding-btn {
+    background: #2a2a4a;
+    border: 1px solid #3a3a5a;
+    color: #ccc;
+    padding: 5px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+  .binding-btn:hover {
+    background: #3a3a5a;
+    color: #fff;
+  }
+  .binding-btn.photo-btn {
+    background: #1a3a5a;
+    border-color: #3a6a9a;
+    color: #88ccff;
+  }
+  .binding-btn.photo-btn:hover {
+    background: #2a4a7a;
+    border-color: #55aaff;
+  }
+  .binding-btn.clear-btn {
+    background: #3a1a1a;
+    border-color: #5a3a3a;
+    color: #ff8888;
+    padding: 5px 8px;
+  }
+  .binding-btn.clear-btn:hover {
+    background: #5a2a2a;
+  }
+
+  #game-area {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    position: relative;
+  }
+  #game-container {
+    position: relative;
+    border: 3px solid #2a2a4a;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 0 30px rgba(0,0,0,0.5);
+  }
+  #gameCanvas {
+    display: block;
+    background: #0d0d1a;
+    image-rendering: pixelated;
+  }
+
+  #game-hud {
+    position: absolute;
+    top: 10px; left: 10px; right: 10px;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+  .hud-item {
+    background: rgba(0,0,0,0.7);
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    color: #00ff88;
+    font-family: 'Courier New', monospace;
+  }
+
+  #victory-modal {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.85);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    backdrop-filter: blur(5px);
+  }
+  #victory-modal.show { display: flex; }
+  #victory-modal h2 {
+    font-size: 36px;
+    color: #ffd700;
+    text-shadow: 0 0 20px rgba(255,215,0,0.5);
+    margin-bottom: 10px;
+  }
+  #victory-modal p {
+    color: #ccc;
+    margin: 5px 0;
+    font-size: 16px;
+  }
+  .victory-btn {
+    margin-top: 20px;
+    background: #ffd700;
+    color: #1a1a2e;
+    border: none;
+    padding: 12px 30px;
+    font-size: 16px;
+    font-weight: bold;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: transform 0.2s;
+  }
+  .victory-btn:hover { transform: scale(1.05); }
+
+  /* 照片预览弹窗 */
+  #photo-preview-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.9);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 500;
+    flex-direction: column;
+    gap: 20px;
+  }
+  #photo-preview-modal.show { display: flex; }
+  #photo-preview-img {
+    max-width: 400px;
+    max-height: 300px;
+    border-radius: 8px;
+    border: 2px solid #2a2a4a;
+  }
+  #photo-preview-status {
+    font-size: 16px;
+    color: #ccc;
+  }
+  .preview-actions {
+    display: flex;
+    gap: 12px;
+  }
+  .preview-btn {
+    padding: 10px 24px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-family: inherit;
+    cursor: pointer;
+    border: none;
+    font-weight: bold;
+  }
+  .preview-btn.save {
+    background: #00ff88;
+    color: #0a0a1a;
+  }
+  .preview-btn.cancel {
+    background: #2a2a4a;
+    color: #ccc;
+    border: 1px solid #3a3a5a;
+  }
+
+  #bottom-bar {
+    height: 55px;
+    background: #12122a;
+    border-top: 1px solid #2a2a4a;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 0 20px;
+    flex-shrink: 0;
+  }
+  .ctrl-btn {
+    background: #1a1a3e;
+    border: 1px solid #3a3a5a;
+    color: #ccc;
+    padding: 8px 20px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctrl-btn:hover {
+    background: #2a2a4a;
+    border-color: #00ff88;
+    color: #fff;
+  }
+  .ctrl-btn.primary {
+    background: #00ff88;
+    color: #0a0a1a;
+    border-color: #00ff88;
+    font-weight: bold;
+  }
+  .ctrl-btn.primary:hover {
+    background: #00cc6a;
+    box-shadow: 0 0 15px rgba(0,255,136,0.3);
+  }
+
+  #toast {
+    position: fixed;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: #1a1a3e;
+    border: 1px solid #00ff88;
+    color: #00ff88;
+    padding: 10px 24px;
+    border-radius: 6px;
+    font-size: 14px;
+    opacity: 0;
+    transition: all 0.3s;
+    pointer-events: none;
+    z-index: 600;
+  }
+  #toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  #help-panel {
+    background: #1a1a3e;
+    border: 1px solid #2a2a4a;
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 12px;
+    color: #888;
+    line-height: 1.6;
+  }
+  #help-panel strong {
+    color: #00ccff;
+  }
+
+  @media (max-width: 900px) {
+    #control-panel { width: 300px; }
+  }
+  @media (max-width: 700px) {
+    #main { flex-direction: column; }
+    #control-panel {
+      width: 100%;
+      height: 220px;
+      flex-direction: row;
+      border-right: none;
+      border-bottom: 1px solid #2a2a4a;
+    }
+    #cam-container { width: 200px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="loading-screen">
+  <div class="loader"></div>
+  <div class="loading-text">正在初始化手势识别引擎...</div>
+</div>
+
+<!-- 照片预览确认弹窗 -->
+<div id="photo-preview-modal">
+  <img id="photo-preview-img" src="" alt="手势预览">
+  <div id="photo-preview-status">正在识别手部...</div>
+  <div class="preview-actions">
+    <button class="preview-btn save" id="preview-save-btn" onclick="app.savePhotoTemplate()">✅ 保存为手势模板</button>
+    <button class="preview-btn cancel" onclick="app.cancelPhotoPreview()">❌ 取消</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="header">
+  <h1>🎮 照片手势迷宫</h1>
+  <div class="status">
+    <span id="cam-status">摄像头: 未连接</span>
+    <span id="hand-status">手部: 0/2</span>
+    <div class="status-dot" id="status-dot"></div>
+  </div>
+</div>
+
+<div id="main">
+  <div id="control-panel">
+    <div>
+      <div class="panel-title">📷 摄像头预览</div>
+      <div id="cam-container">
+        <video id="input_video" autoplay playsinline muted></video>
+        <canvas id="hand-canvas"></canvas>
+        <div id="cam-placeholder">
+          <div>⏳ 等待摄像头权限...</div>
+          <div style="font-size:11px;color:#666;">也可使用键盘方向键/WASD游玩</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="hands-status">
+      <div class="hand-card" id="left-hand-card">
+        <div class="hand-label">🤚 左手 (方向)</div>
+        <div class="hand-icon" id="left-hand-icon">❓</div>
+        <div class="hand-gesture" id="left-hand-gesture">未检测</div>
+        <div class="hand-confidence" id="left-hand-confidence">0%</div>
+      </div>
+      <div class="hand-card" id="right-hand-card">
+        <div class="hand-label">🤚 右手 (功能)</div>
+        <div class="hand-icon" id="right-hand-icon">❓</div>
+        <div class="hand-gesture" id="right-hand-gesture">未检测</div>
+        <div class="hand-confidence" id="right-hand-confidence">0%</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel-title">🖼️ 照片手势绑定</div>
+      <div id="gesture-bindings">
+        <div class="binding-section">左手 - 方向控制</div>
+        <div class="binding-item" data-action="up" data-hand="left">
+          <div class="binding-info">
+            <div class="binding-icon">⬆️</div>
+            <div class="binding-text">
+              <div class="binding-name">向上移动</div>
+              <div class="binding-status" id="status-up">未设置</div>
+            </div>
+          </div>
+          <img class="binding-photo" id="photo-up" alt="">
+          <div class="binding-actions">
+            <button class="binding-btn photo-btn" onclick="app.selectPhoto('up', 'left')">📷 拍照绑定</button>
+            <button class="binding-btn clear-btn" onclick="app.clearGesture('up')" title="清除">✕</button>
+          </div>
+        </div>
+        <div class="binding-item" data-action="down" data-hand="left">
+          <div class="binding-info">
+            <div class="binding-icon">⬇️</div>
+            <div class="binding-text">
+              <div class="binding-name">向下移动</div>
+              <div class="binding-status" id="status-down">未设置</div>
+            </div>
+          </div>
+          <img class="binding-photo" id="photo-down" alt="">
+          <div class="binding-actions">
+            <button class="binding-btn photo-btn" onclick="app.selectPhoto('down', 'left')">📷 拍照绑定</button>
+            <button class="binding-btn clear-btn" onclick="app.clearGesture('down')" title="清除">✕</button>
+          </div>
+        </div>
+        <div class="binding-item" data-action="left" data-hand="left">
+          <div class="binding-info">
+            <div class="binding-icon">⬅️</div>
+            <div class="binding-text">
+              <div class="binding-name">向左移动</div>
+              <div class="binding-status" id="status-left">未设置</div>
+            </div>
+          </div>
+          <img class="binding-photo" id="photo-left" alt="">
+          <div class="binding-actions">
+            <button class="binding-btn photo-btn" onclick="app.selectPhoto('left', 'left')">📷 拍照绑定</button>
+            <button class="binding-btn clear-btn" onclick="app.clearGesture('left')" title="清除">✕</button>
+          </div>
+        </div>
+        <div class="binding-item" data-action="right" data-hand="left">
+          <div class="binding-info">
+            <div class="binding-icon">➡️</div>
+            <div class="binding-text">
+              <div class="binding-name">向右移动</div>
+              <div class="binding-status" id="status-right">未设置</div>
+            </div>
+          </div>
+          <img class="binding-photo" id="photo-right" alt="">
+          <div class="binding-actions">
+            <button class="binding-btn photo-btn" onclick="app.selectPhoto('right', 'left')">📷 拍照绑定</button>
+            <button class="binding-btn clear-btn" onclick="app.clearGesture('right')" title="清除">✕</button>
+          </div>
+        </div>
+
+        <div class="binding-section">右手 - 功能控制</div>
+        <div class="binding-item" data-action="stop" data-hand="right">
+          <div class="binding-info">
+            <div class="binding-icon">✋</div>
+            <div class="binding-text">
+              <div class="binding-name">停止/不动</div>
+              <div class="binding-status" id="status-stop">未设置</div>
+            </div>
+          </div>
+          <img class="binding-photo" id="photo-stop" alt="">
+          <div class="binding-actions">
+            <button class="binding-btn photo-btn" onclick="app.selectPhoto('stop', 'right')">📷 拍照绑定</button>
+            <button class="binding-btn clear-btn" onclick="app.clearGesture('stop')" title="清除">✕</button>
+          </div>
+        </div>
+        <div class="binding-item" data-action="confirm" data-hand="right">
+          <div class="binding-info">
+            <div class="binding-icon">👍</div>
+            <div class="binding-text">
+              <div class="binding-name">确认/开始</div>
+              <div class="binding-status" id="status-confirm">未设置</div>
+            </div>
+          </div>
+          <img class="binding-photo" id="photo-confirm" alt="">
+          <div class="binding-actions">
+            <button class="binding-btn photo-btn" onclick="app.selectPhoto('confirm', 'right')">📷 拍照绑定</button>
+            <button class="binding-btn clear-btn" onclick="app.clearGesture('confirm')" title="清除">✕</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="help-panel">
+      <strong>💡 照片绑定说明</strong><br>
+      1. 点击"📷 拍照绑定"选择手势照片<br>
+      2. 系统会自动识别照片中的手部<br>
+      3. 确认后保存为手势模板<br>
+      4. 游戏中摄像头会实时匹配你的手势<br>
+      <br>
+      <strong>建议:</strong> 每张照片只包含一只手，背景简洁<br>
+      <strong>键盘备用:</strong> WASD / 方向键
+    </div>
+  </div>
+
+  <div id="game-area">
+    <div id="game-container">
+      <canvas id="gameCanvas"></canvas>
+      <div id="game-hud">
+        <div class="hud-item">步数: <span id="hud-steps">0</span></div>
+        <div class="hud-item">时间: <span id="hud-time">0</span>s</div>
+        <div class="hud-item">关卡: <span id="hud-level">1</span></div>
+      </div>
+      <div id="victory-modal">
+        <h2>🎉 逃脱成功!</h2>
+        <p id="victory-time">用时: 0秒</p>
+        <p id="victory-steps">步数: 0</p>
+        <button class="victory-btn" onclick="app.nextLevel()">下一关 ➡</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="bottom-bar">
+  <button class="ctrl-btn primary" onclick="app.newGame()">🔄 新游戏</button>
+  <button class="ctrl-btn" onclick="app.toggleFog()">🌫️ 迷雾模式</button>
+  <button class="ctrl-btn" onclick="app.changeSize()">📐 切换大小</button>
+  <button class="ctrl-btn" onclick="app.resetGestures()">🗑️ 重置手势</button>
+  <button class="ctrl-btn" onclick="app.loadDefaultGestures()">📥 加载默认手势</button>
+</div>
+
+<!-- 隐藏的文件输入 -->
+<input type="file" id="hidden-file-input" accept="image/*" style="display:none">
+
+<script>
+// ==================== 手势特征提取 ====================
+function extractFeatures(landmarks) {
+  const wrist = landmarks[0];
+  const features = [];
+
+  const fingerTips = [8, 12, 16, 20];
+  const fingerBases = [5, 9, 13, 17];
+
+  for (let i = 0; i < fingerTips.length; i++) {
+    const tip = landmarks[fingerTips[i]];
+    const base = landmarks[fingerBases[i]];
+    const dx = tip.x - base.x;
+    const dy = tip.y - base.y;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    features.push(dx / (dist + 0.001));
+    features.push(dy / (dist + 0.001));
+    features.push(Math.min(dist * 5, 1));
+  }
+
+  const thumbTip = landmarks[4];
+  const thumbBase = landmarks[2];
+  const tdx = thumbTip.x - thumbBase.x;
+  const tdy = thumbTip.y - thumbBase.y;
+  const tdist = Math.sqrt(tdx*tdx + tdy*tdy);
+  features.push(tdx / (tdist + 0.001));
+  features.push(tdy / (tdist + 0.001));
+  features.push(Math.min(tdist * 5, 1));
+
+  let avgDist = 0;
+  for (const idx of [...fingerTips, 4]) {
+    const p = landmarks[idx];
+    avgDist += Math.sqrt((p.x - wrist.x)**2 + (p.y - wrist.y)**2);
+  }
+  features.push(Math.min(avgDist / 5 * 3, 1));
+
+  for (let i = 0; i < fingerTips.length - 1; i++) {
+    const a = landmarks[fingerTips[i]];
+    const b = landmarks[fingerTips[i+1]];
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    features.push(Math.sin(angle));
+    features.push(Math.cos(angle));
+  }
+
+  return features;
+}
+
+function similarity(a, b) {
+  if (a.length !== b.length) return 0;
+  let dot = 0, normA = 0, normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+// ==================== 手势识别引擎 ====================
+class DualGestureEngine {
+  constructor() {
+    this.templates = { left: {}, right: {} };
+    this.history = { left: [], right: [] };
+    this.smoothingWindow = 8;
+    this.threshold = 0.45;
+    this.currentGesture = { left: null, right: null };
+    this.confidence = { left: 0, right: 0 };
+  }
+
+  setTemplateFromFeatures(action, hand, features) {
+    this.templates[hand][action] = { features: [...features], samples: 1 };
+  }
+
+  classify(landmarks, handLabel) {
+    const features = extractFeatures(landmarks);
+
+    const actions = Object.keys(this.templates[handLabel]);
+    if (actions.length === 0) {
+      return { gesture: null, confidence: 0 };
+    }
+
+    let bestAction = null;
+    let bestSim = -1;
+
+    for (const action of actions) {
+      const sim = similarity(features, this.templates[handLabel][action].features);
+      if (sim > bestSim) {
+        bestSim = sim;
+        bestAction = action;
+      }
+    }
+
+    this.history[handLabel].push({ gesture: bestSim > this.threshold ? bestAction : null, sim: bestSim });
+    if (this.history[handLabel].length > this.smoothingWindow) this.history[handLabel].shift();
+
+    const votes = {};
+    for (const h of this.history[handLabel]) {
+      if (h.gesture) votes[h.gesture] = (votes[h.gesture] || 0) + 1;
+    }
+
+    let winner = null;
+    let maxVotes = 0;
+    for (const [g, c] of Object.entries(votes)) {
+      if (c > maxVotes) {
+        maxVotes = c;
+        winner = g;
+      }
+    }
+
+    const confidence = winner ? Math.round((maxVotes / this.history[handLabel].length) * 100) : 0;
+    this.currentGesture[handLabel] = winner;
+    this.confidence[handLabel] = confidence;
+
+    return { gesture: winner, confidence };
+  }
+
+  hasGesture(action, hand) {
+    return !!this.templates[hand]?.[action];
+  }
+
+  clear(action) {
+    for (const hand of ['left', 'right']) {
+      if (this.templates[hand][action]) delete this.templates[hand][action];
+    }
+  }
+
+  reset() {
+    this.templates = { left: {}, right: {} };
+    this.history = { left: [], right: [] };
+    this.currentGesture = { left: null, right: null };
+  }
+
+  loadDefaults() {
+    this.templates = {
+      left: {
+        up: { features: [0.05,-0.95,0.85,0.1,-0.85,0.75,0.1,-0.8,0.65,0.15,-0.75,0.55,0.9,0.4,0.85,0.5,0.6,0.65,0.55,0.5,0.35], samples: 1 },
+        down: { features: [-0.05,0.95,0.85,-0.1,0.85,0.75,-0.1,0.8,0.65,-0.15,0.75,0.55,0.9,-0.4,0.85,-0.5,-0.6,0.65,-0.55,-0.5,0.35], samples: 1 },
+        left: { features: [-0.95,-0.05,0.85,-0.9,-0.02,0.75,-0.85,0.02,0.65,-0.8,0.05,0.55,0.9,-0.85,0.85,-0.75,-0.85,0.65,-0.75,-0.85,0.35], samples: 1 },
+        right: { features: [0.95,0.05,0.85,0.9,0.02,0.75,0.85,-0.02,0.65,0.8,-0.05,0.55,0.9,0.85,0.85,0.75,0.85,0.65,0.75,0.85,0.35], samples: 1 }
+      },
+      right: {
+        stop: { features: [0.2,-0.3,0.15,0.15,-0.25,0.1,0.1,-0.2,0.05,0.05,-0.15,0.02,0.15,0.05,0.1,0.02,0.05,0.05,0.02,0.05,0.08], samples: 1 },
+        confirm: { features: [0.3,0.4,0.7,0.25,0.35,0.65,0.2,0.3,0.6,0.15,0.25,0.55,0.8,0.6,0.75,0.7,0.65,0.6,0.55,0.5,0.45], samples: 1 }
+      }
+    };
+  }
+}
+
+// ==================== 迷宫游戏 ====================
+class MazeGame {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.cellSize = 24;
+    this.cols = 21;
+    this.rows = 21;
+    this.maze = [];
+    this.player = { x: 1, y: 1 };
+    this.exit = { x: 0, y: 0 };
+    this.steps = 0;
+    this.startTime = 0;
+    this.timerInterval = null;
+    this.fogMode = false;
+    this.level = 1;
+    this.trail = [];
+    this.particles = [];
+    this.won = false;
+    this.resize();
+  }
+
+  resize() {
+    const maxWidth = Math.min(window.innerWidth - 400, 700);
+    const maxHeight = Math.min(window.innerHeight - 150, 700);
+    this.cellSize = Math.floor(Math.min(maxWidth / this.cols, maxHeight / this.rows));
+    this.cellSize = Math.max(this.cellSize, 10);
+    this.canvas.width = this.cols * this.cellSize;
+    this.canvas.height = this.rows * this.cellSize;
+    this.canvas.style.width = this.canvas.width + 'px';
+    this.canvas.style.height = this.canvas.height + 'px';
+  }
+
+  generateMaze() {
+    this.maze = Array(this.rows).fill(null).map(() => Array(this.cols).fill(1));
+    const stack = [];
+    const start = { x: 1, y: 1 };
+    this.maze[start.y][start.x] = 0;
+    stack.push(start);
+
+    const directions = [{dx:0,dy:-2},{dx:2,dy:0},{dx:0,dy:2},{dx:-2,dy:0}];
+
+    while (stack.length > 0) {
+      const current = stack[stack.length - 1];
+      const neighbors = [];
+
+      for (const dir of directions) {
+        const nx = current.x + dir.dx;
+        const ny = current.y + dir.dy;
+        if (nx > 0 && nx < this.cols - 1 && ny > 0 && ny < this.rows - 1 && this.maze[ny][nx] === 1) {
+          neighbors.push({x:nx,y:ny,dx:dir.dx/2,dy:dir.dy/2});
+        }
+      }
+
+      if (neighbors.length > 0) {
+        const next = neighbors[Math.floor(Math.random() * neighbors.length)];
+        this.maze[next.y][next.x] = 0;
+        this.maze[current.y + next.dy][current.x + next.dx] = 0;
+        stack.push({x:next.x,y:next.y});
+      } else {
+        stack.pop();
+      }
+    }
+
+    const extra = Math.floor(this.cols * this.rows * 0.015);
+    for (let i = 0; i < extra; i++) {
+      const x = 1 + Math.floor(Math.random() * (this.cols - 2));
+      const y = 1 + Math.floor(Math.random() * (this.rows - 2));
+      if (this.maze[y][x] === 1) {
+        let open = 0;
+        if (this.maze[y-1]?.[x] === 0) open++;
+        if (this.maze[y+1]?.[x] === 0) open++;
+        if (this.maze[y]?.[x-1] === 0) open++;
+        if (this.maze[y]?.[x+1] === 0) open++;
+        if (open >= 2) this.maze[y][x] = 0;
+      }
+    }
+
+    this.exit = this.findFurthestPoint(1, 1);
+    this.maze[this.exit.y][this.exit.x] = 0;
+  }
+
+  findFurthestPoint(sx, sy) {
+    const queue = [{x:sx,y:sy,dist:0}];
+    const visited = new Set([`${sx},${sy}`]);
+    let furthest = {x:sx,y:sy,dist:0};
+
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      if (curr.dist > furthest.dist) furthest = curr;
+
+      for (const [dx,dy] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+        const nx = curr.x + dx, ny = curr.y + dy;
+        if (nx >= 0 && nx < this.cols && ny >= 0 && ny < this.rows && 
+            this.maze[ny][nx] === 0 && !visited.has(`${nx},${ny}`)) {
+          visited.add(`${nx},${ny}`);
+          queue.push({x:nx,y:ny,dist:curr.dist+1});
+        }
+      }
+    }
+    return {x:furthest.x,y:furthest.y};
+  }
+
+  newGame() {
+    this.won = false;
+    this.generateMaze();
+    this.player = {x:1,y:1};
+    this.steps = 0;
+    this.trail = [];
+    this.particles = [];
+    this.startTime = Date.now();
+    document.getElementById('victory-modal').classList.remove('show');
+    if (this.timerInterval) clearInterval(this.timerInterval);
+    this.timerInterval = setInterval(() => this.updateHUD(), 100);
+  }
+
+  move(dx, dy) {
+    if (this.won) return;
+    const nx = this.player.x + dx, ny = this.player.y + dy;
+    if (nx >= 0 && nx < this.cols && ny >= 0 && ny < this.rows && this.maze[ny][nx] === 0) {
+      this.trail.push({x:this.player.x,y:this.player.y});
+      if (this.trail.length > 80) this.trail.shift();
+      this.player.x = nx; this.player.y = ny;
+      this.steps++;
+      this.updateHUD();
+
+      for (let i = 0; i < 3; i++) {
+        this.particles.push({
+          x: this.player.x * this.cellSize + this.cellSize/2,
+          y: this.player.y * this.cellSize + this.cellSize/2,
+          vx: (Math.random()-0.5)*2, vy: (Math.random()-0.5)*2,
+          life: 1, color: '#00ff88'
+        });
+      }
+
+      if (this.player.x === this.exit.x && this.player.y === this.exit.y) this.win();
+    }
+  }
+
+  win() {
+    this.won = true;
+    clearInterval(this.timerInterval);
+    const time = ((Date.now() - this.startTime)/1000).toFixed(1);
+    document.getElementById('victory-time').textContent = `用时: ${time} 秒`;
+    document.getElementById('victory-steps').textContent = `步数: ${this.steps}`;
+    document.getElementById('victory-modal').classList.add('show');
+    this.level++;
+    document.getElementById('hud-level').textContent = this.level;
+
+    for (let i = 0; i < 50; i++) {
+      this.particles.push({
+        x: this.exit.x * this.cellSize + this.cellSize/2,
+        y: this.exit.y * this.cellSize + this.cellSize/2,
+        vx: (Math.random()-0.5)*6, vy: (Math.random()-0.5)*6,
+        life: 2, color: ['#ffd700','#ff6b6b','#00ff88','#00ccff'][Math.floor(Math.random()*4)]
+      });
+    }
+  }
+
+  updateHUD() {
+    document.getElementById('hud-steps').textContent = this.steps;
+    document.getElementById('hud-time').textContent = Math.floor((Date.now()-this.startTime)/1000);
+  }
+
+  toggleFog() { this.fogMode = !this.fogMode; }
+
+  changeSize() {
+    const sizes = [{c:15,r:15},{c:21,r:21},{c:31,r:31},{c:41,r:41}];
+    const idx = sizes.findIndex(s=>s.c===this.cols);
+    const next = sizes[(idx+1)%sizes.length];
+    this.cols = next.c; this.rows = next.r;
+    this.resize();
+    this.newGame();
+  }
+
+  draw() {
+    const ctx = this.ctx, cs = this.cellSize;
+    ctx.fillStyle = '#0d0d1a';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.cols; x++) {
+        const px = x * cs, py = y * cs;
+        if (this.maze[y][x] === 1) {
+          ctx.fillStyle = '#2d2d44';
+          ctx.fillRect(px, py, cs, cs);
+          ctx.fillStyle = '#3d3d5c';
+          ctx.fillRect(px+2, py+2, cs-4, 2);
+          ctx.fillRect(px+2, py+2, 2, cs-4);
+          ctx.fillStyle = '#1a1a2e';
+          ctx.fillRect(px+cs-2, py+2, 2, cs-2);
+          ctx.fillRect(px+2, py+cs-2, cs-2, 2);
+        } else if ((x+y)%2 === 0) {
+          ctx.fillStyle = 'rgba(255,255,255,0.02)';
+          ctx.fillRect(px, py, cs, cs);
+        }
+      }
+    }
+
+    for (const t of this.trail) {
+      ctx.fillStyle = 'rgba(0,255,136,0.12)';
+      ctx.fillRect(t.x*cs+cs*0.3, t.y*cs+cs*0.3, cs*0.4, cs*0.4);
+    }
+
+    const pulse = Math.sin(Date.now()/200)*0.3+0.7;
+    ctx.fillStyle = `rgba(255,215,0,${pulse})`;
+    ctx.fillRect(this.exit.x*cs+2, this.exit.y*cs+2, cs-4, cs-4);
+    ctx.fillStyle = '#ffd700';
+    ctx.fillRect(this.exit.x*cs+cs*0.25, this.exit.y*cs+cs*0.25, cs*0.5, cs*0.5);
+    ctx.fillStyle = '#000';
+    ctx.font = `bold ${Math.floor(cs*0.5)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText('★', this.exit.x*cs+cs/2, this.exit.y*cs+cs/2+1);
+
+    const px = this.player.x*cs, py = this.player.y*cs;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(px+3, py+3, cs-4, cs-4);
+    ctx.fillStyle = '#00ff88';
+    ctx.fillRect(px+2, py+2, cs-4, cs-4);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(px+cs*0.25, py+cs*0.3, cs*0.15, cs*0.15);
+    ctx.fillRect(px+cs*0.6, py+cs*0.3, cs*0.15, cs*0.15);
+    const glow = Math.sin(Date.now()/300)*5+10;
+    ctx.shadowColor = '#00ff88'; ctx.shadowBlur = glow;
+    ctx.strokeStyle = '#00ff88'; ctx.lineWidth = 2;
+    ctx.strokeRect(px+1, py+1, cs-2, cs-2);
+    ctx.shadowBlur = 0;
+
+    if (this.fogMode) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.92)';
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.arc(px+cs/2, py+cs/2, cs*4, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (let i = this.particles.length-1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.x += p.vx; p.y += p.vy;
+      p.life -= 0.02;
+      p.vx *= 0.98; p.vy *= 0.98;
+      if (p.life <= 0) { this.particles.splice(i, 1); continue; }
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x-2, p.y-2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 0.5;
+    for (let i = 0; i <= this.cols; i++) {
+      ctx.beginPath(); ctx.moveTo(i*cs,0); ctx.lineTo(i*cs,this.canvas.height); ctx.stroke();
+    }
+    for (let i = 0; i <= this.rows; i++) {
+      ctx.beginPath(); ctx.moveTo(0,i*cs); ctx.lineTo(this.canvas.width,i*cs); ctx.stroke();
+    }
+  }
+}
+
+// ==================== 主应用 ====================
+class App {
+  constructor() {
+    this.gesture = new DualGestureEngine();
+    this.game = new MazeGame(document.getElementById('gameCanvas'));
+    this.video = document.getElementById('input_video');
+    this.handCanvas = document.getElementById('hand-canvas');
+    this.handCtx = this.handCanvas.getContext('2d');
+    this.camera = null;
+    this.hands = null;
+    this.lastMoveTime = 0;
+    this.moveCooldown = 200;
+    this.detectedHands = { left: false, right: false };
+
+    // 照片绑定相关
+    this.pendingPhoto = null;
+    this.fileInput = document.getElementById('hidden-file-input');
+    this.fileInput.addEventListener('change', (e) => this.onFileSelected(e));
+
+    // 用于照片处理的独立 Hands 实例
+    this.photoHands = null;
+
+    this.initMediaPipe();
+    this.bindKeyboard();
+    this.loop();
+
+    setTimeout(() => this.loadDefaultGestures(), 800);
+  }
+
+  async initMediaPipe() {
+    // 实时摄像头用的 Hands
+    this.hands = new Hands({locateFile: (file) => {
+      return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+    }});
+
+    this.hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    this.hands.onResults((results) => this.onHandsResults(results));
+
+    // 照片处理用的独立 Hands 实例
+    this.photoHands = new Hands({locateFile: (file) => {
+      return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+    }});
+
+    this.photoHands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    try {
+      this.camera = new Camera(this.video, {
+        onFrame: async () => {
+          await this.hands.send({image: this.video});
+        },
+        width: 640,
+        height: 480
+      });
+      await this.camera.start();
+
+      document.getElementById('cam-placeholder').style.display = 'none';
+      document.getElementById('cam-status').textContent = '摄像头: 已连接';
+      document.getElementById('cam-status').style.color = '#00ff88';
+
+      const resizeObserver = new ResizeObserver(() => {
+        const rect = document.getElementById('cam-container').getBoundingClientRect();
+        this.handCanvas.width = rect.width;
+        this.handCanvas.height = rect.height;
+      });
+      resizeObserver.observe(document.getElementById('cam-container'));
+
+    } catch (err) {
+      console.error('摄像头初始化失败:', err);
+      document.getElementById('cam-placeholder').innerHTML = 
+        '<div>❌ 摄像头不可用</div><div style="font-size:11px;color:#666;margin-top:5px;">请使用键盘方向键/WASD控制</div>';
+      document.getElementById('cam-status').textContent = '摄像头: 错误';
+      document.getElementById('cam-status').style.color = '#ff4444';
+    }
+
+    document.getElementById('loading-screen').classList.add('hidden');
+  }
+
+  // ==================== 照片绑定功能 ====================
+  selectPhoto(action, hand) {
+    this.pendingPhotoTarget = { action, hand };
+    this.fileInput.click();
+  }
+
+  onFileSelected(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      this.showPhotoPreview(event.target.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  async showPhotoPreview(dataUrl) {
+    const { action, hand } = this.pendingPhotoTarget;
+
+    const modal = document.getElementById('photo-preview-modal');
+    const img = document.getElementById('photo-preview-img');
+    const status = document.getElementById('photo-preview-status');
+    const saveBtn = document.getElementById('preview-save-btn');
+
+    img.src = dataUrl;
+    status.textContent = '正在识别手部...';
+    status.style.color = '#ffaa00';
+    saveBtn.style.display = 'none';
+    modal.classList.add('show');
+
+    // 加载图片
+    const photoImg = new Image();
+    photoImg.src = dataUrl;
+    await new Promise(r => photoImg.onload = r);
+
+    // 使用独立的 photoHands 处理照片
+    // 由于 onResults 是异步回调，我们使用 Promise 包装
+    const photoResult = await new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        resolve({ success: false, error: '识别超时' });
+      }, 5000);
+
+      this.photoHands.onResults((results) => {
+        clearTimeout(timeout);
+
+        if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+          resolve({ success: false, error: '未检测到手部' });
+          return;
+        }
+
+        const landmarks = results.multiHandLandmarks[0];
+        const handedness = results.multiHandedness[0];
+
+        // MediaPipe 的 handedness 是镜像的，需要翻转
+        const detectedHand = handedness.label === 'Left' ? 'right' : 'left';
+
+        if (detectedHand !== hand) {
+          resolve({ 
+            success: false, 
+            error: `检测到的是${detectedHand === 'left' ? '左' : '右'}手，但需要${hand === 'left' ? '左' : '右'}手` 
+          });
+          return;
+        }
+
+        const features = extractFeatures(landmarks);
+        resolve({ success: true, features, dataUrl, action, hand });
+      });
+
+      this.photoHands.send({image: photoImg}).catch(err => {
+        clearTimeout(timeout);
+        resolve({ success: false, error: err.message });
+      });
+    });
+
+    if (photoResult.success) {
+      this.pendingPhoto = {
+        action: photoResult.action,
+        hand: photoResult.hand,
+        dataUrl: photoResult.dataUrl,
+        features: photoResult.features
+      };
+
+      status.textContent = `✅ 成功识别${hand === 'left' ? '左' : '右'}手！点击保存设为手势模板。`;
+      status.style.color = '#00ff88';
+      saveBtn.style.display = 'inline-block';
+    } else {
+      status.textContent = `❌ ${photoResult.error}`;
+      status.style.color = '#ff4444';
+    }
+  }
+
+  savePhotoTemplate() {
+    if (!this.pendingPhoto) return;
+
+    const { action, hand, dataUrl, features } = this.pendingPhoto;
+    this.gesture.setTemplateFromFeatures(action, hand, features);
+
+    const thumb = document.getElementById(`photo-${action}`);
+    thumb.src = dataUrl;
+    thumb.classList.add('show');
+
+    document.getElementById(`status-${action}`).textContent = '照片已绑定';
+    document.getElementById(`status-${action}`).style.color = '#00ff88';
+
+    this.cancelPhotoPreview();
+    this.showToast(`${hand === 'left' ? '左' : '右'}手 "${action}" 手势照片绑定成功！`);
+    this.pendingPhoto = null;
+  }
+
+  cancelPhotoPreview() {
+    document.getElementById('photo-preview-modal').classList.remove('show');
+    this.pendingPhoto = null;
+  }
+
+  clearGesture(action) {
+    this.gesture.clear(action);
+    document.getElementById(`status-${action}`).textContent = '未设置';
+    document.getElementById(`status-${action}`).style.color = '#888';
+    const thumb = document.getElementById(`photo-${action}`);
+    thumb.src = '';
+    thumb.classList.remove('show');
+    this.showToast(`已清除 "${action}" 手势绑定`);
+  }
+
+  // ==================== 摄像头实时识别 ====================
+  onHandsResults(results) {
+    this.handCtx.save();
+    this.handCtx.clearRect(0, 0, this.handCanvas.width, this.handCanvas.height);
+
+    this.detectedHands = { left: false, right: false };
+    let handCount = 0;
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      handCount = results.multiHandLandmarks.length;
+
+      for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+        const landmarks = results.multiHandLandmarks[i];
+        const handedness = results.multiHandedness[i];
+        const handLabel = handedness.label === 'Left' ? 'right' : 'left';
+        this.detectedHands[handLabel] = true;
+
+        const color = handLabel === 'left' ? '#00ff88' : '#00ccff';
+        drawConnectors(this.handCtx, landmarks, HAND_CONNECTIONS, 
+          {color: color, lineWidth: 2});
+        drawLandmarks(this.handCtx, landmarks, 
+          {color: handLabel === 'left' ? '#ff4444' : '#ffaa00', lineWidth: 1, radius: 3});
+
+        const result = this.gesture.classify(landmarks, handLabel);
+        this.updateHandDisplay(handLabel, result);
+
+        if (handLabel === 'left' && result.gesture && !this.game.won) {
+          const now = Date.now();
+          if (now - this.lastMoveTime > this.moveCooldown) {
+            const map = { up: [0,-1], down: [0,1], left: [-1,0], right: [1,0] };
+            if (map[result.gesture]) {
+              this.game.move(...map[result.gesture]);
+              this.lastMoveTime = now;
+            }
+          }
+        }
+      }
+
+      document.getElementById('hand-status').textContent = `手部: ${handCount}/2`;
+      document.getElementById('hand-status').style.color = '#00ff88';
+      document.getElementById('status-dot').classList.add('active');
+    } else {
+      document.getElementById('hand-status').textContent = '手部: 0/2';
+      document.getElementById('hand-status').style.color = '#888';
+      document.getElementById('status-dot').classList.remove('active');
+
+      ['left', 'right'].forEach(h => {
+        this.updateHandDisplay(h, { gesture: null, confidence: 0 });
+      });
+    }
+
+    this.handCtx.restore();
+  }
+
+  updateHandDisplay(hand, result) {
+    const icons = { up: '⬆️', down: '⬇️', left: '⬅️', right: '➡️', stop: '✋', confirm: '👍' };
+    const labels = { up: '向上', down: '向下', left: '向左', right: '向右', stop: '停止', confirm: '确认' };
+
+    const card = document.getElementById(`${hand}-hand-card`);
+    const iconEl = document.getElementById(`${hand}-hand-icon`);
+    const gestureEl = document.getElementById(`${hand}-hand-gesture`);
+    const confEl = document.getElementById(`${hand}-hand-confidence`);
+
+    if (this.detectedHands[hand]) {
+      card.classList.add('active');
+      if (result.gesture) {
+        iconEl.textContent = icons[result.gesture] || '❓';
+        gestureEl.textContent = labels[result.gesture] || result.gesture;
+        confEl.textContent = `置信度: ${result.confidence}%`;
+        gestureEl.style.color = hand === 'left' ? '#00ff88' : '#00ccff';
+      } else {
+        iconEl.textContent = '❓';
+        gestureEl.textContent = '未知手势';
+        confEl.textContent = '置信度: 0%';
+        gestureEl.style.color = '#888';
+      }
+    } else {
+      card.classList.remove('active');
+      iconEl.textContent = '❓';
+      gestureEl.textContent = '未检测';
+      confEl.textContent = '0%';
+      gestureEl.style.color = '#888';
+    }
+  }
+
+  loadDefaultGestures() {
+    this.gesture.loadDefaults();
+    ['up','down','left','right'].forEach(action => {
+      document.getElementById(`status-${action}`).textContent = '默认';
+      document.getElementById(`status-${action}`).style.color = '#00ccff';
+    });
+    ['stop','confirm'].forEach(action => {
+      document.getElementById(`status-${action}`).textContent = '默认';
+      document.getElementById(`status-${action}`).style.color = '#00ccff';
+    });
+    this.showToast('已加载默认手势模板，可直接开始！');
+  }
+
+  resetGestures() {
+    this.gesture.reset();
+    ['up','down','left','right','stop','confirm'].forEach(action => {
+      document.getElementById(`status-${action}`).textContent = '未设置';
+      document.getElementById(`status-${action}`).style.color = '#888';
+      const thumb = document.getElementById(`photo-${action}`);
+      thumb.src = '';
+      thumb.classList.remove('show');
+    });
+    this.showToast('手势已重置');
+  }
+
+  showToast(msg) {
+    const toast = document.getElementById('toast');
+    toast.textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2500);
+  }
+
+  bindKeyboard() {
+    document.addEventListener('keydown', (e) => {
+      if (this.game.won) {
+        if (e.code === 'Space') this.nextLevel();
+        return;
+      }
+      switch(e.key) {
+        case 'ArrowUp': case 'w': case 'W': this.game.move(0, -1); e.preventDefault(); break;
+        case 'ArrowDown': case 's': case 'S': this.game.move(0, 1); e.preventDefault(); break;
+        case 'ArrowLeft': case 'a': case 'A': this.game.move(-1, 0); e.preventDefault(); break;
+        case 'ArrowRight': case 'd': case 'D': this.game.move(1, 0); e.preventDefault(); break;
+      }
+    });
+  }
+
+  newGame() { this.game.newGame(); }
+  toggleFog() { this.game.toggleFog(); }
+  changeSize() { this.game.changeSize(); }
+  nextLevel() { this.game.newGame(); }
+
+  loop() {
+    this.game.draw();
+    requestAnimationFrame(() => this.loop());
+  }
+}
+
+const app = new App();
+</script>
+</body>
+</html>
