@@ -115,6 +115,15 @@ winget search 关键词
 
 ---
 
+## 系统备份与还原
+
+装完开发环境别急着用，先给整块盘做一个镜像。重装一次环境的成本远高于备份一次。
+
+- 工具：TeraByte Image for Windows —— 在线热备份（VSS 快照，不用进 PE）、写完回读校验、PE 里便携版直接恢复
+- 镜像只存已用数据并压缩，465GB 的盘实际约 27GB
+- 完整命令、校验判据、恢复步骤、实测数据：[docs/系统备份与还原.md](docs/系统备份与还原.md)
+
+---
 ## 相关项目
 
 - [Claude Code + DeepSeek 代理修复](https://github.com/foweh/claude-deepseek-fix)
